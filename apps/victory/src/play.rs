@@ -108,9 +108,11 @@ const SETTINGS: &[(&str, &str)] = &[
     ("VICTORY_SYNC_FINE", "1"),
     ("VICTORY_HEAP_SYNC_AT_SUBMIT", "1"),
     // Light without the title's ray tracing
-    ("VICTORY_AMBIENT", "0.8"),
+    ("VICTORY_AMBIENT", "0.5"),
     ("VICTORY_AMBIENT_AIR", "1.5"),
-    ("VICTORY_AMBIENT_SPECULAR", "1"),
+    ("VICTORY_PROBE_NEUTRAL", "0"),
+    ("VICTORY_WATER_LIGHT", "0"),
+    ("VICTORY_DARNER_SET", "1"),
     // Indoors, without it: the reflections the title resolves hold the sky's light (a
     // terrarium's glass, a table top and a floor show white), and the dust in the air is lit
     // as under the open sky (white specks)
