@@ -1881,14 +1881,25 @@ fn wide(jobs: Vec<Job>) {
         }
         return;
     }
-    let workers = workers();
     let _wide = crate::timeline::span("work spread over threads");
+    drop(Beside(Some(queued(jobs, 1))));
+}
+
+/// Jobs left of those [`queued`] put on the kept threads' queue: under the
+/// lock, the count waited on, and the same count read without it.
+type Left = (Arc<(Mutex<usize>, std::sync::Condvar)>, Arc<std::sync::atomic::AtomicUsize>);
+
+/// Puts `jobs` on the kept threads' queue and wakes them, `here` of them
+/// left for this thread to take first (ported from trustno1-coder/
+/// VIctory-NVIDIA 41adb551, GPL-3.0).
+fn queued(jobs: Vec<Job>, here: usize) -> Left {
+    let workers = workers();
     // Helpers woken: one for each job beyond the one this thread takes
     // first, at most all of them. All were woken for every call (4 for 2
     // jobs), and those that found nothing went back to sleep; a helper busy
     // meanwhile looks at the queue before it sleeps again, and this thread
     // takes what nobody took.
-    let wake = (jobs.len() - 1).min(wide_threads());
+    let wake = jobs.len().saturating_sub(here).min(wide_threads());
     let left = Arc::new((Mutex::new(jobs.len()), std::sync::Condvar::new()));
     // Jobs not done yet, for [`wait_spin`]: read without the lock the helpers
     // take when they are done (the count under the lock is the one waited on).
@@ -1915,6 +1926,40 @@ fn wide(jobs: Vec<Job>) {
     } else {
         (0..wake).for_each(|_| workers.more.notify_one());
     }
+    (left, undone)
+}
+
+/// Copies going on on the kept threads while this one does other work.
+/// Dropping it waits for them, this thread taking jobs off the queue
+/// meanwhile.
+pub(crate) struct Beside(Option<Left>);
+
+impl Beside {
+    /// Waits for the copies.
+    pub(crate) fn join(self) {}
+}
+
+impl Drop for Beside {
+    fn drop(&mut self) {
+        let Some((left, undone)) = self.0.take() else {
+            return;
+        };
+        wait_left(&left, &undone);
+    }
+}
+
+/// `copies` (from, to, bytes: apart) begun on the kept threads; the copies
+/// are done when the result is dropped.
+pub(crate) fn copy_beside(copies: Vec<(usize, usize, usize)>) -> Beside {
+    if copies.is_empty() {
+        return Beside(None);
+    }
+    Beside(Some(queued(copy_jobs(copies), 0)))
+}
+
+/// Takes jobs off the queue until it is empty, then waits for `left`.
+fn wait_left(left: &Arc<(Mutex<usize>, std::sync::Condvar)>, undone: &Arc<std::sync::atomic::AtomicUsize>) {
+    let workers = workers();
     loop {
         let job = workers.jobs.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
         match job {
@@ -2044,6 +2089,21 @@ static SNAPS: Mutex<Vec<(usize, usize, usize)>> = Mutex::new(Vec::new());
 /// With [`wide_back`], when a submission's refreshes are done and before
 /// its lists go to the card: takes the snapshots [`Shadow::writing`] noted.
 /// Nothing to do without the switch.
+/// [`take_snapshots`] begun on the kept threads: the snapshots noted so far
+/// are taken by the time the result is dropped. Snapshots noted after this
+/// call are the next call's (ported from TrustNo1's Darner e66aec3,
+/// GPL-3.0).
+pub(crate) fn snapshots_beside() -> Beside {
+    let snaps = std::mem::take(&mut *SNAPS.lock().unwrap_or_else(|e| e.into_inner()));
+    SNAPS_BESIDE[0].fetch_add(snaps.len() as u64, Ordering::Relaxed);
+    SNAPS_BESIDE[1].fetch_add(snaps.iter().map(|s| s.2 as u64).sum(), Ordering::Relaxed);
+    copy_beside(snaps)
+}
+
+/// Since the last frame line ([`snapshots_beside`]): snapshots taken on the
+/// kept threads, their bytes.
+pub(crate) static SNAPS_BESIDE: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
 pub(crate) fn take_snapshots() {
     let snaps = std::mem::take(&mut *SNAPS.lock().unwrap_or_else(|e| e.into_inner()));
     if snaps.is_empty() {
@@ -3815,6 +3875,11 @@ impl Shadow {
     /// Brings `len` bytes at `address` up to date when `list` is submitted,
     /// and keeps the copy alive until the list is reset.
     pub(crate) fn refresh(self: &Arc<Self>, list: &HostList, address: u64, len: u64) {
+        // Placed in the graphics heap's twin (`crate::heap_twin`): brought up
+        // to date before each submission, whole.
+        if self.place.is_some() && crate::heap_twin::contains(self.start, self.len) {
+            return;
+        }
         let len = len.min(self.start + self.len - address);
         list.defer_refresh(self, address as usize, len as usize);
     }
@@ -4152,6 +4217,7 @@ impl Shadow {
             // work for small ranges.
             let (mut title, mut mask, mut runs) = (Vec::new(), Vec::new(), Vec::new());
             for (at, n) in differing {
+                crate::heat::back(start + at, n);
                 // SAFETY: inside the mapping; only the submitting thread
                 // writes it.
                 let host = unsafe { std::slice::from_raw_parts_mut(self.data.add(at), n) };
@@ -4937,6 +5003,9 @@ impl Shadow {
         const LONG: usize = 1 << 20;
         const PART: usize = 256 << 10;
         let bytes = runs.iter().map(|r| r.1 - r.0).sum();
+        for r in &runs {
+            crate::heat::copied(r.0, r.1 - r.0);
+        }
         if bytes < LONG || !crate::watch::light() {
             for (from, to, known) in runs {
                 self.take(from, to, known);

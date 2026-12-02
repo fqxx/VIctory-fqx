@@ -1,0 +1,21 @@
+[package]
+name = "victory-lua"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Opt-in Lua scripting sidecar for victory (loaded only when VICTORY_LUA is set)"
+
+# Standalone on purpose: its own Cargo.lock, so the main workspace's lock
+# (part of the shader translation cache key) stays as it is.
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+mlua = { version = "0.11", default-features = false, features = ["lua54", "vendored"] }
+imgui = { version = "0.12", default-features = false }
+
+[profile.release]
+debug = "line-tables-only"

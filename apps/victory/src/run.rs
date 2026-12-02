@@ -181,6 +181,13 @@ pub fn run(
     let mut prepared = victory_loader::prepare(&original)?;
     let hash = prepared.original_hash.to_hex();
     let build = victory_game::identify(&hash);
+    // The known build's graphics heap, for `VICTORY_HEAP_TWIN=1`
+    // (experimental, off by default): with the switch off, or for another
+    // build, nothing changes (`victory-gpu`'s `heap_twin`).
+    #[cfg(windows)]
+    if let Some(heap) = build.and_then(|b| b.graphics_heap) {
+        victory_hle::heap_twin_layout(heap.total, heap.prefix, heap.kind);
+    }
     match build {
         Some(build) => println!("build          {} ({hash})", build.label),
         None => println!("build          unknown ({hash})"),

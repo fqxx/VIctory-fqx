@@ -1109,6 +1109,18 @@ pub(crate) fn writes_since(start: usize, end: usize, guarded: bool, since: u64) 
     writes_with(start, end, guarded, |mut pages| pages.any(|(_, &w)| w > since))
 }
 
+/// [`writes`], only the pages written after asking `after` (the graphics
+/// heap's twin, `crate::heap_twin`; from TrustNo1's Darner e66aec3).
+pub(crate) fn writes_after(start: usize, end: usize, guarded: bool, after: u64) -> Option<(u64, Vec<(usize, u64)>)> {
+    writes_with(start, end, guarded, |pages| pages.filter(|&(_, &w)| w > after).map(|(&p, &w)| (p, w)).collect())
+}
+
+/// Whether the kernel watches the writes of `[start, end)` (or, `guarded`,
+/// they can be tracked by guards).
+pub(crate) fn can_track(start: usize, end: usize, guarded: bool) -> bool {
+    writes_with(start, end, guarded, |_| ()).is_some()
+}
+
 fn writes_with<T>(
     start: usize,
     end: usize,

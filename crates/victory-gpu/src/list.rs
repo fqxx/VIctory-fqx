@@ -261,7 +261,7 @@ pub(crate) fn host_list<'a>(this: This) -> Option<&'a crate::host::HostList> {
 /// ([`crate::indirect::merge`]), and for calls that only change the binding
 /// ([`with_binding`]).
 #[cfg(windows)]
-fn host_list_held<'a>(this: This) -> Option<&'a crate::host::HostList> {
+pub(crate) fn host_list_held<'a>(this: This) -> Option<&'a crate::host::HostList> {
     if this.is_null() {
         return None;
     }
@@ -902,6 +902,48 @@ fn host_barrier(list: &crate::host::HostList, b: &Barrier) -> Option<Barrier> {
 
 /// An unordered access barrier on every resource: earlier shader writes
 /// finish before later work reads or writes.
+/// `VICTORY_WAIT_SHARE=1` (or `VICTORY_DARNER_SET=1`; off by default): a full
+/// wait of the title is left out when the call recorded before it on the
+/// same host list was a full wait too, with only bindings since (pipeline,
+/// tables, views, constants, fixed function state): no shader ran that a
+/// second wait could order. Only in lists whose calls are written down
+/// ([`thin`]), where every call between the two is seen
+/// ([`thin::binds_only`]). Ported from TrustNo1's Darner (e66aec3,
+/// `DARNER_WAIT_SHARE`, GPL-3.0).
+pub(crate) fn wait_share() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::switch::darner("VICTORY_WAIT_SHARE"))
+}
+
+thread_local! {
+    /// While a written-down list is made ([`thin`]) with `wait_share`: the
+    /// host list whose last recorded call was a full wait, 0 if the last
+    /// was other work. `None` otherwise.
+    pub(crate) static QUIET: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Since the start: full waits left out ([`wait_share`]).
+pub(crate) static WAITS_SHARED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Whether a full wait on `list` can be left out (`wait_share`). If not,
+/// the one about to be recorded is noted.
+#[cfg(windows)]
+fn wait_shared(list: &crate::host::HostList) -> bool {
+    use windows::core::Interface;
+    let at = list.list.as_raw() as usize;
+    match QUIET.get() {
+        Some(q) if q == at => {
+            WAITS_SHARED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            true
+        }
+        Some(_) => {
+            QUIET.set(Some(at));
+            false
+        }
+        None => false,
+    }
+}
+
 const UAV_BARRIER: Barrier = Barrier {
     kind: 2,
     flags: 0,
@@ -929,7 +971,8 @@ extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> 
         // a barrier on one waits for every shader write before it.
         if barriers.iter().any(|b| {
             b.kind != 1 && !b.first.is_null() && crate::resource::buffer_bytes(b.first).is_some()
-        }) {
+        }) && (!host.is_empty() || !wait_shared(list))
+        {
             host.push(UAV_BARRIER);
             #[cfg(feature = "diagnostics")]
             crate::copystat::add(crate::copystat::C::WaitsForBuffers, 1);
@@ -1719,10 +1762,12 @@ extern "system" fn sync(this: This, flags: u32, control: u32, address: u64, size
                 }
                 crate::copystat::add(crate::copystat::C::WaitsForGroups, 1);
             }
-            // SAFETY: the same layout; no resource named.
-            let barrier = unsafe { std::mem::transmute::<Barrier, D3D12_RESOURCE_BARRIER>(UAV_BARRIER) };
-            // SAFETY: an open list.
-            unsafe { list.list.ResourceBarrier(&[barrier]) };
+            if !wait_shared(list) {
+                // SAFETY: the same layout; no resource named.
+                let barrier = unsafe { std::mem::transmute::<Barrier, D3D12_RESOURCE_BARRIER>(UAV_BARRIER) };
+                // SAFETY: an open list.
+                unsafe { list.list.ResourceBarrier(&[barrier]) };
+            }
         }
     }
     let _ = (this, flags, control, address, size);
@@ -2441,7 +2486,7 @@ extern "system" fn barrier_groups(this: This, count: u32, groups: *const u8) {
     {
         use windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_BARRIER;
         with_state(this, |_, state| state.synced());
-        if !group_waits(writes) {
+        if !group_waits(writes) || wait_shared(list) {
             return;
         }
         // SAFETY: the same layout; no resource named.

@@ -2699,7 +2699,7 @@ mod host {
     impl Source for Host {
         fn mouse(&mut self) -> Option<MouseState> {
             let delta = crate::modules::lifecycle::captured_mouse_delta()?;
-            let menu_open = victory_gpu::SETTINGS_MENU_OPEN.load(std::sync::atomic::Ordering::Relaxed);
+            let menu_open = victory_gpu::input_taken();
             let buttons = if menu_open {
                 0
             } else {
@@ -2715,7 +2715,7 @@ mod host {
             if !super::native_mouse_enabled() {
                 return PadOverlay::default();
             }
-            let f1_open = victory_gpu::SETTINGS_MENU_OPEN.load(std::sync::atomic::Ordering::Relaxed);
+            let f1_open = victory_gpu::input_taken();
             let prev_f1_open = super::WAS_MENU_OPEN.swap(f1_open, Ordering::Relaxed);
             if f1_open || prev_f1_open {
                 crate::mousehook::sync_vehicle_auto_center_from_env();
@@ -2829,7 +2829,7 @@ mod host {
 
         fn keys(&mut self) -> Vec<KeyState> {
             // The F1 settings menu takes the keyboard while it is shown.
-            if victory_gpu::SETTINGS_MENU_OPEN.load(std::sync::atomic::Ordering::Relaxed) {
+            if victory_gpu::input_taken() {
                 return Vec::new();
             }
             let mut down = scripted();

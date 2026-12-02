@@ -15,6 +15,18 @@ pub(crate) fn on(name: &str) -> bool {
     value_is_on(std::env::var_os(name).as_deref())
 }
 
+/// A switch ported from TrustNo1's Darner fork (codeberg.org/TrustNo1-Coder/
+/// Darner, GPL-3.0; the older ones from github.com/trustno1-coder/
+/// VIctory-NVIDIA): on when its own variable is on, or with
+/// `VICTORY_DARNER_SET=1` unless its own variable is `0`. All are off by
+/// default.
+pub(crate) fn darner(name: &str) -> bool {
+    match std::env::var_os(name) {
+        Some(v) => value_is_on(Some(&v)),
+        None => on("VICTORY_DARNER_SET"),
+    }
+}
+
 /// A switch that is on unless its variable is `0`, read once; with
 /// `VICTORY_AB` naming it (diagnostics builds, `crate::ab`), on and off while
 /// the title runs.
@@ -94,5 +106,14 @@ mod tests {
         for value in ["", "true", "yes", "2", "00", " 0", "0 "] {
             assert!(value_is_on(Some(OsStr::new(value))), "{value:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod darner_tests {
+    #[test]
+    fn a_darner_switch_is_off_unless_asked() {
+        // (No such variables in the test process.)
+        assert!(!super::darner("VICTORY_TEST_NO_SUCH_DARNER_SWITCH"));
     }
 }

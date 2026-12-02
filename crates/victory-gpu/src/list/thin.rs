@@ -274,6 +274,9 @@ fn held<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// One recording of a title list: what was written of it and not translated
 /// yet, and the list of ours it goes to.
 pub(crate) struct Recording {
+    /// When the title last submitted it (`crate::heap_twin::stamp`; 0
+    /// without the twin).
+    pub(crate) twin_seq: AtomicU64,
     kind: u32,
     inner: Mutex<Inner>,
     /// Translated to its end.
@@ -303,6 +306,7 @@ struct Inner {
 impl Recording {
     fn new(kind: u32) -> Self {
         Recording {
+            twin_seq: AtomicU64::new(0),
             kind,
             inner: Mutex::default(),
             done: AtomicBool::new(false),
@@ -487,6 +491,7 @@ fn start() {
 /// The recordings of submitted lists, in order (one that was not begun is left
 /// out).
 pub(crate) fn submitted(lists: &[This]) -> Arc<[Arc<Recording>]> {
+    let seq = crate::heap_twin::stamp();
     lists
         .iter()
         .filter(|l| !l.is_null())
@@ -495,7 +500,13 @@ pub(crate) fn submitted(lists: &[This]) -> Arc<[Arc<Recording>]> {
             let front = unsafe { &mut (*l.cast_mut().cast::<List>()).thin };
             front.close();
             front.submitted = true;
-            front.recording.clone()
+            let recording = front.recording.clone();
+            if seq != 0
+                && let Some(r) = &recording
+            {
+                r.twin_seq.store(seq, SeqCst);
+            }
+            recording
         })
         .collect()
 }
@@ -864,9 +875,56 @@ extern "system" fn copy_texture_region_x(
 
 /// Makes the calls of a stream on `list`: how many, and whether the last one
 /// closed it. Once `left` says so only what must not be lost is done.
+/// Calls that only bind or set state: the card runs nothing for them, so a
+/// full wait after them waits for no more than one before them
+/// ([`super::wait_share`]; ported from TrustNo1's Darner e66aec3, GPL-3.0).
+fn binds_only(op: u64) -> bool {
+    [
+        Plain::TOPOLOGY as u64,
+        Plain::STENCIL_REF as u64,
+        Plain::DEPTH_BOUNDS as u64,
+        Plain::COMPUTE_TABLE as u64,
+        Plain::GRAPHICS_TABLE as u64,
+        Plain::COMPUTE_CONSTANT as u64,
+        Plain::GRAPHICS_CONSTANT as u64,
+        Plain::COMPUTE_VIEW as u64,
+        Plain::GRAPHICS_VIEW as u64,
+        Plain::SET_PIPELINE as u64,
+        Plain::SAMPLE_MASK as u64,
+        VIEWPORTS,
+        SCISSORS,
+        BLEND_FACTOR,
+        HEAPS,
+        COMPUTE_CONSTANTS,
+        GRAPHICS_CONSTANTS,
+        INDEX_BUFFER,
+        VERTEX_BUFFERS,
+    ]
+    .contains(&op)
+}
+
+/// The calls that may record a full wait, and nothing else on the card.
+fn waits(op: u64) -> bool {
+    op == BARRIER || op == BARRIER_GROUPS || op == Plain::SYNC as u64
+}
+
+/// Ends [`super::QUIET`] when a stream is done, also if it unwinds.
+struct Quiet;
+
+impl Drop for Quiet {
+    fn drop(&mut self) {
+        super::QUIET.set(None);
+    }
+}
+
 fn translate(list: This, stream: &[u64], left: impl Fn() -> bool) -> (u64, bool) {
     let (mut i, mut calls, mut closed) = (0, 0, false);
     let mut skip = left();
+    let share = super::wait_share();
+    let _quiet = share.then(|| {
+        super::QUIET.set(Some(0));
+        Quiet
+    });
     while i < stream.len() {
         let (op, len) = (stream[i] & 0xffff, (stream[i] >> 16) as usize);
         let w = &stream[i + 1..i + 1 + len];
@@ -886,6 +944,9 @@ fn translate(list: This, stream: &[u64], left: impl Fn() -> bool) -> (u64, bool)
         if op == EXTERNAL {
             // SAFETY: made by `put_external`, named once.
             let work = *unsafe { Box::from_raw(w[0] as *mut super::External) };
+            if share {
+                super::QUIET.set(Some(0));
+            }
             // (A recording let go of drops it unrun.)
             if !skip {
                 super::run_external(list, work);
@@ -894,6 +955,9 @@ fn translate(list: This, stream: &[u64], left: impl Fn() -> bool) -> (u64, bool)
         }
         if skip && op != CLOSE && op != RESET {
             continue;
+        }
+        if share && !binds_only(op) && !waits(op) {
+            super::QUIET.set(Some(0));
         }
         if run_plain(op, list, w) {
             continue;
@@ -1231,5 +1295,51 @@ mod tests {
         std::hint::black_box(&mut slot)[1] = 99;
         assert_eq!(kept[1], 2);
         assert_eq!(record(0), [0; RECORD]);
+    }
+}
+
+/// [`binds_only`] and [`waits`] (`VICTORY_WAIT_SHARE`).
+#[cfg(test)]
+mod wait_share_tests {
+    use super::*;
+
+    #[test]
+    fn bindings_and_waits_are_apart_and_work_is_neither() {
+        let work = [
+            Plain::DRAW as u64,
+            Plain::DRAW_INDEXED as u64,
+            Plain::DISPATCH as u64,
+            Plain::DISPATCH_X as u64,
+            Plain::DISPATCH_MESH as u64,
+            Plain::DISPATCH_MESH_X as u64,
+            Plain::COPY_BUFFER as u64,
+            Plain::COPY_RESOURCE as u64,
+            Plain::COPY_RESOURCE_X as u64,
+            Plain::COPY_MEMORY as u64,
+            Plain::RESOLVE as u64,
+            Plain::RESOLVE_QUERIES as u64,
+            Plain::EXECUTE_INDIRECT as u64,
+            Plain::WAIT_VALUE as u64,
+            Plain::WAIT_VALUE64 as u64,
+            Plain::WRITE32 as u64,
+            Plain::WRITE64 as u64,
+            RESET,
+            CLOSE,
+            UPLOAD,
+            TARGETS,
+            CLEAR_RTV,
+            CLEAR_DSV,
+            COPY_TEXTURE,
+            EXTERNAL,
+        ];
+        for op in work {
+            assert!(!binds_only(op) && !waits(op), "op {op}");
+        }
+        for op in [BARRIER, BARRIER_GROUPS, Plain::SYNC as u64] {
+            assert!(waits(op) && !binds_only(op), "op {op}");
+        }
+        let named = (0..=EXTERNAL).filter(|&op| binds_only(op) || waits(op) || work.contains(&op)).count();
+        let missing: Vec<u64> = (0..=EXTERNAL).filter(|&op| !(binds_only(op) || waits(op) || work.contains(&op))).collect();
+        assert_eq!(named as u64, EXTERNAL + 1, "calls in no list: {missing:?}");
     }
 }

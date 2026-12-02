@@ -419,7 +419,7 @@ unsafe fn hud_comp_visible(base: usize, entries: u64, count: usize, hash: u32) -
 /// Returns `true` when GTA 6 has `hud_quick_select` (Weapon / Equipment / Radio
 /// radial wheel) visible (and the F1 settings menu, pause menu, or shop menu is closed).
 pub fn is_radial_wheel_active() -> bool {
-    if victory_gpu::SETTINGS_MENU_OPEN.load(Ordering::Relaxed) {
+    if victory_gpu::input_taken() {
         return false;
     }
     let base = BASE.load(Ordering::Acquire);
@@ -458,7 +458,7 @@ pub fn is_radial_wheel_active() -> bool {
 /// a pause menu, map, frontend UI, modal UI, or startup screen before a
 /// local player exists.
 pub fn is_menu_or_paused() -> bool {
-    if victory_gpu::SETTINGS_MENU_OPEN.load(Ordering::Relaxed) {
+    if victory_gpu::input_taken() {
         return true;
     }
     let base = BASE.load(Ordering::Acquire);

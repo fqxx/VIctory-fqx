@@ -521,6 +521,10 @@ extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    // The Lua panel (F2 with VICTORY_LUA) takes typed text, keys and the wheel while shown.
+    if victory_gpu::ui_message(message, wparam as usize, lparam as isize) {
+        return 0;
+    }
     if message == wm::WM_SETCURSOR
         && (lparam as u16) == wm::HTCLIENT as u16
         && !super::gameinput::native_mouse_enabled()
@@ -528,7 +532,7 @@ extern "system" fn window_proc(
         && unsafe { wm::GetForegroundWindow() } == hwnd
     {
         // F1 open: the arrow, for the mouse is free then.
-        let menu = victory_gpu::SETTINGS_MENU_OPEN.load(std::sync::atomic::Ordering::Relaxed);
+        let menu = victory_gpu::input_taken();
         unsafe {
             wm::SetCursor(if menu { wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW) } else { std::ptr::null_mut() })
         };
@@ -553,7 +557,7 @@ extern "system" fn window_proc(
     if message == wm::WM_SYSCOMMAND && wparam & 0xFFF0 == wm::SC_KEYMENU as usize {
         return 0;
     }
-    let f1_open = victory_gpu::SETTINGS_MENU_OPEN.load(Ordering::Relaxed);
+    let f1_open = victory_gpu::input_taken();
     match message {
         wm::WM_SETCURSOR => {
             if super::gameinput::native_mouse_enabled()

@@ -383,6 +383,8 @@ impl<W: Work> Lane<W> {
             self.moved.notify_all();
             return true;
         }
+        // The newest number of what it is made of (`crate::host::ask_next`).
+        let mut newest = entry.number;
         // What follows it in its queue, if that can go with it. (Nobody else
         // takes anything out, and what comes in goes to the end.)
         while runs > 0 && !forced {
@@ -411,6 +413,7 @@ impl<W: Work> Lane<W> {
                 Ok(run) => {
                     runs += usize::from(run);
                     mark = mark.max(theirs);
+                    newest = newest.max(number);
                     if waits {
                         let later = W::mark_later();
                         self.lock().raise(queue, later);
@@ -426,7 +429,10 @@ impl<W: Work> Lane<W> {
             let floor = self.lock().floor(entry.queue);
             entry.what.marked(mark.max(floor));
         }
+        RUNNING.store(entry.number, Relaxed);
+        RUNNING_NEWEST.store(newest, Relaxed);
         entry.what.go(forced);
+        RUNNING.store(u64::MAX, Relaxed);
         {
             let mut state = self.lock();
             state.running = None;
@@ -498,6 +504,14 @@ impl Work for Job {
             return vec![self];
         };
         let lists: Vec<This> = recordings.iter().map(|r| r.back()).collect();
+        // When the title submitted them, for the graphics heap's twin.
+        if crate::heap_twin::active() {
+            for (r, &l) in recordings.iter().zip(&lists) {
+                if let Some(host) = crate::list::host_list_held(l) {
+                    host.twin_seq.store(r.twin_seq.load(std::sync::atomic::Ordering::SeqCst), std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+        }
         let jobs = jobs_of(queue as This, &lists);
         // It stood for one submission not begun.
         let runs = jobs.iter().filter(|j| j.runs()).count() as u64;
@@ -695,6 +709,35 @@ impl Work for Job {
 }
 
 static LANE: Lane<Job> = Lane::new();
+
+/// The number of the entry being done now (`u64::MAX`: none), and the newest
+/// number of the entries taken along with it (`crate::host::ask_next`).
+static RUNNING: AtomicU64 = AtomicU64::new(u64::MAX);
+static RUNNING_NEWEST: AtomicU64 = AtomicU64::new(u64::MAX);
+
+/// The entry being done now: its number and the newest of those taken along
+/// with it. `None` outside the line.
+pub(crate) fn running() -> Option<(u64, u64)> {
+    let number = RUNNING.load(Relaxed);
+    (number != u64::MAX).then(|| (number, RUNNING_NEWEST.load(Relaxed)))
+}
+
+/// With `VICTORY_ASK_NEXT` (`crate::host::ask_next`): `f` of the host lists
+/// of the oldest entry in the line if it is a submission whose lists are
+/// known, its number, and the newest number in the line; under the line's
+/// lock. `None` if there is no such entry, or the line's lock is held: a
+/// title thread holds it while it submits directly (`Lane::push_behind`),
+/// which takes the submission lock that the caller holds.
+pub(crate) fn peek_next<R>(f: impl FnOnce(&[&crate::host::HostList], u64, u64) -> R) -> Option<R> {
+    let state = LANE.state.try_lock().ok()?;
+    let newest = state.items.back()?.number;
+    let first = state.items.front()?;
+    let (Job::Run(_, lists, order) | Job::Joined(_, lists, order, ..)) = &first.what else {
+        return None;
+    };
+    let runs: Vec<&crate::host::HostList> = order.iter().map(|&i| lists[i].host()).collect();
+    Some(f(&runs, first.number, newest))
+}
 
 /// Submissions and presents in the line that have not been given to the host
 /// yet.

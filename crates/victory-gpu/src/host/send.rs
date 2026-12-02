@@ -203,7 +203,25 @@ pub(super) struct Own {
     memory: Memory,
     copies: Vec<Copy>,
     used: u64,
+    /// The long runs still being copied into the memory ([`beside`]).
+    copying: std::sync::Mutex<Option<crate::shadow::Beside>>,
 }
+
+/// Whether a submission's long runs are copied into its memory on the kept
+/// threads while the submitting thread records the list that sends them,
+/// and waited for before that list is handed to the card or the memory is
+/// read (`VICTORY_SEND_BESIDE=1`, or `VICTORY_DARNER_SET=1`; off by default:
+/// copied before the list is recorded). Ported from TrustNo1's Darner
+/// (codeberg.org/TrustNo1-Coder/Darner e66aec3, `DARNER_SEND_BESIDE`,
+/// GPL-3.0). Only where the runs are not already spread over the threads.
+pub(crate) fn beside() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::switch::darner("VICTORY_SEND_BESIDE"))
+}
+
+/// Since the last frame line ([`beside`]): long runs copied beside the
+/// recording, their bytes.
+pub(crate) static BESIDE: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
 /// Runs whose pairs are one piece of work.
 const RUNS_AT_A_TIME: usize = 4096;
@@ -311,7 +329,10 @@ pub(super) fn take(host: &Host, dirty: &[(std::sync::Arc<Shadow>, Vec<(usize, us
             }
         }
     };
-    let parallelize_copies = !moves.is_empty() && (!work.is_empty() || total_run_bytes >= PARALLEL_COPY_MIN_BYTES);
+    // (`VICTORY_SEND_BESIDE`: every long run goes beside the recording.)
+    let parallelize_copies = !beside() && !moves.is_empty() && (!work.is_empty() || total_run_bytes >= PARALLEL_COPY_MIN_BYTES);
+    let mut copying = None;
+    let moved = moves.len();
     if parallelize_copies {
         let (copy_pieces, copy_tasks) = pack_copy_tasks(&moves);
         let n_scatter = work.len();
@@ -341,22 +362,41 @@ pub(super) fn take(host: &Host, dirty: &[(std::sync::Arc<Shadow>, Vec<(usize, us
                 run_scatter(0);
             }
         }
-        for &(from, to, len) in &moves {
-            // SAFETY: inside the CPU-side mapping and `memory.data`.
-            unsafe { std::ptr::copy_nonoverlapping(from as *const u8, to as *mut u8, len) };
+        if beside() {
+            BESIDE[0].fetch_add(moves.len() as u64, Ordering::Relaxed);
+            BESIDE[1].fetch_add(moves.iter().map(|m| m.2 as u64).sum(), Ordering::Relaxed);
+            copying = Some(crate::shadow::copy_beside(moves));
+        } else {
+            for &(from, to, len) in &moves {
+                // SAFETY: inside the CPU-side mapping and `memory.data`.
+                unsafe { std::ptr::copy_nonoverlapping(from as *const u8, to as *mut u8, len) };
+            }
         }
     }
     STATS[0].fetch_add(total_run_bytes, Ordering::Relaxed);
-    STATS[1].fetch_add(moves.len() as u64, Ordering::Relaxed);
+    STATS[1].fetch_add(moved as u64, Ordering::Relaxed);
     STATS[2].fetch_add(total_pair_words, Ordering::Relaxed);
     STATS[3].fetch_add(began.elapsed().as_micros() as u64, Ordering::Relaxed);
-    Some(Own { memory, copies, used: at })
+    Some(Own { memory, copies, used: at, copying: std::sync::Mutex::new(copying) })
 }
 
 impl Own {
-    /// Used extent, including the packed scatter pairs, for the copy queue.
+    /// Used extent, including the packed scatter pairs, for the copy queue
+    /// (the long runs copied first, [`Own::copied`]).
     pub(super) fn source(&self) -> (&ID3D12Resource, u64) {
+        self.copied();
         (&self.memory.buffer, self.used)
+    }
+
+    /// Waits for the long runs still being copied into the memory; its time
+    /// is counted with taking them.
+    pub(super) fn copied(&self) {
+        let copying = self.copying.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(copying) = copying {
+            let began = std::time::Instant::now();
+            copying.join();
+            STATS[3].fetch_add(began.elapsed().as_micros() as u64, Ordering::Relaxed);
+        }
     }
 
     /// Records the sends into `list`; the copies that `looked` says are in
@@ -431,6 +471,7 @@ impl Own {
 
     /// The memory, to be kept until the submission has run.
     pub(super) fn memory(self) -> Memory {
+        self.copied();
         self.memory
     }
 }
