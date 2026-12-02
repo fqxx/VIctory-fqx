@@ -34,7 +34,10 @@ SUPER), 32 GB of RAM, an SSD, and **your own dump** of the game. No game files a
    or build it: `cargo build --release --locked -p victory`.
 2. Once: run `Get-NVIDIA-DLSS.cmd` (NVIDIA) or `Get-AMD-FSR.cmd` (AMD) to fetch the upscaler files
    from the vendor's GitHub.
-3. Start the game with `Play-VIctory.cmd`, or directly:
+3. Start the game with `Play-VIctory.cmd` (set `VICTORY_GAME_DIR` to your dump folder; extra
+   options pass through, e.g. `Play-VIctory.cmd --dlss performance`), or directly with `play`.
+   Always start through `play`: a `run` start skips this fork's defaults, and F1's
+   **SAVE AND RESTART NOW** then cannot restart the game:
 
    ```powershell
    target\release\victory.exe play "D:\MyDump\game_scarlett_master.exe" --res 1440 --dlss performance
