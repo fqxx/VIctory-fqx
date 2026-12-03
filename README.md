@@ -14,16 +14,17 @@ full background, measurements and credits, is kept at [docs/NEO-README.md](docs/
 - **Changes to xmem and the submit path**: `victory-hle` xmem, `host/send.rs`.
 - **Lua addon** (`addons/victory-lua`, `scripts/lua`): an in-game Lua console with an overlay. Point
   `VICTORY_LUA` at the `scripts\lua` folder to use it.
-- **New light defaults**, the ones that looked best in play:
-
-  | Switch | Neo | Here |
-  |---|---|---|
-  | `VICTORY_AMBIENT` (Light estimate) | 0.8 | 0.5 |
-  | `VICTORY_AMBIENT_SPECULAR` (Reflection estimate) | 1 | off |
-  | `VICTORY_PROBE_NEUTRAL` | 0.3 (menu) | 0 |
-  | `VICTORY_WATER_LIGHT` | on | 0 |
-
-  DLSS and frame generation are not changed; pick them in the F1 menu.
+- **Live light-estimate sliders in the F1 menu**: light estimate, fog cap, alpha, shade and
+  reflection hold change while you play.
+- **Shadow fixes**: shadow rays count as occluded without the ray-tracing structures (port of
+  8e53c2c5). Together with DLSS this removes the blocky shadows.
+- **Memory**: idle reclaim, scratch at landing and fetch shrink (functional part of 1b4b6cd4).
+- **Sand fix** (216bca96) and an optional reflection filter (`VICTORY_REFLECT_SMOOTH`).
+- **NVIDIA float forms** (`VICTORY_HOST_FLOAT=23`, Neo e23accf9 port). This changes the shader
+  cache key, so the shaders are built again once.
+- **Defaults** follow the setup that played best here: `VICTORY_DARNER_SET=1`,
+  `VICTORY_RAYMISS_KEEP=1`, `VICTORY_WATER_LIGHT=0`, `VICTORY_HOST_FLOAT=23`. The light estimate
+  stays at 0.8 and the reflection estimate is on. DLSS defaults to Quality and frame generation is off.
 
 ## Quick start
 

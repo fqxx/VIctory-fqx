@@ -57,7 +57,7 @@
 //! direction ([`Role::Miss`]); the screen-space resolve that comes next
 //! still writes what it found over it.
 
-use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering as AtomicOrdering};
 
 use std::sync::{Mutex, OnceLock};
 
@@ -167,14 +167,162 @@ fn parse(set: &str) -> Set {
 }
 
 fn set() -> Set {
-    static SET: OnceLock<Set> = OnceLock::new();
-    *SET.get_or_init(|| parse(&std::env::var("VICTORY_AMBIENT").unwrap_or_default()))
+    unpack_set(live_set().load(AtomicOrdering::Relaxed))
+}
+
+// The settings below are read from the environment once, at their first use, and kept in
+// atomics that the F1 menu changes while the title runs ([`set_live`]). Each is read at every
+// dispatch it is used in (root constants), so a change shows from the next frame on. What is
+// decided when the title's programs are made stays as it was at the start: which program
+// resolves the reflections (`VICTORY_AMBIENT_REFLECT_IN`, and whether the hold exists at all),
+// `VICTORY_AMBIENT_ASIDE`, and the ray tracing builder (while it runs, all of this is off).
+
+fn env(var: &str) -> String {
+    std::env::var(var).unwrap_or_default()
+}
+
+/// A [`Set`] in one word: the mode in the high half, the level's bits in the low.
+fn pack_set(set: Set) -> u64 {
+    match set {
+        Set::Off => 0,
+        Set::Estimate(level) => (1 << 32) | u64::from(level.to_bits()),
+        Set::Constant(level) => (2 << 32) | u64::from(level.to_bits()),
+    }
+}
+
+fn unpack_set(word: u64) -> Set {
+    let level = f32::from_bits(word as u32);
+    match word >> 32 {
+        1 => Set::Estimate(level),
+        2 => Set::Constant(level),
+        _ => Set::Off,
+    }
+}
+
+/// Two floats in one word, `a` in the low half.
+fn pack_pair(a: f32, b: f32) -> u64 {
+    u64::from(a.to_bits()) | (u64::from(b.to_bits()) << 32)
+}
+
+fn unpack_pair(word: u64) -> [f32; 2] {
+    [f32::from_bits(word as u32), f32::from_bits((word >> 32) as u32)]
+}
+
+fn live_set() -> &'static AtomicU64 {
+    static SET: OnceLock<AtomicU64> = OnceLock::new();
+    SET.get_or_init(|| AtomicU64::new(pack_set(parse(&env("VICTORY_AMBIENT")))))
+}
+
+/// The specular share and sky in one word; a share of 0: off.
+fn live_specular() -> &'static AtomicU64 {
+    static SET: OnceLock<AtomicU64> = OnceLock::new();
+    SET.get_or_init(|| AtomicU64::new(pack_specular(parse_specular(&env("VICTORY_AMBIENT_SPECULAR")))))
+}
+
+fn pack_specular(s: Option<Specular>) -> u64 {
+    s.map_or(0, |s| pack_pair(s.share, s.sky))
+}
+
+fn live_f32(cell: &'static OnceLock<AtomicU32>, var: &str, parse: fn(&str) -> f32) -> &'static AtomicU32 {
+    cell.get_or_init(|| AtomicU32::new(parse(&env(var)).to_bits()))
+}
+
+fn live_reflect() -> &'static AtomicU32 {
+    static SET: OnceLock<AtomicU32> = OnceLock::new();
+    live_f32(&SET, "VICTORY_AMBIENT_REFLECT", parse_reflect)
+}
+
+fn live_air() -> &'static AtomicU32 {
+    static SET: OnceLock<AtomicU32> = OnceLock::new();
+    live_f32(&SET, "VICTORY_AMBIENT_AIR", parse_multiple)
+}
+
+fn live_alpha() -> &'static AtomicU32 {
+    static SET: OnceLock<AtomicU32> = OnceLock::new();
+    live_f32(&SET, "VICTORY_AMBIENT_ALPHA", parse_multiple)
+}
+
+/// The neutral probe level; 0: off.
+fn live_neutral() -> &'static AtomicU32 {
+    static SET: OnceLock<AtomicU32> = OnceLock::new();
+    live_f32(&SET, "VICTORY_PROBE_NEUTRAL", |v| parse_neutral(v).unwrap_or(0.0))
+}
+
+/// The creases' shade, strength and radius (`VICTORY_AMBIENT_SHADE=<strength>[,<radius>]`;
+/// `VICTORY_AMBIENT_SHADE_RADIUS`, which the menu's own row writes, replaces the radius).
+fn live_shade() -> &'static AtomicU64 {
+    static SET: OnceLock<AtomicU64> = OnceLock::new();
+    SET.get_or_init(|| {
+        let mut shade = parse_shade(&env("VICTORY_AMBIENT_SHADE"), [1.0, 0.6]);
+        if let Some(radius) = parse_number(&env("VICTORY_AMBIENT_SHADE_RADIUS")) {
+            shade[1] = radius;
+        }
+        AtomicU64::new(pack_pair(shade[0], shade[1]))
+    })
+}
+
+fn parse_number(set: &str) -> Option<f32> {
+    set.trim().parse::<f32>().ok().filter(|v| v.is_finite())
+}
+
+/// A multiple of the light around: unset, 0 or not a number is 0 (the title's own).
+fn parse_multiple(set: &str) -> f32 {
+    parse_number(set).filter(|v| *v > 0.0).unwrap_or(0.0)
+}
+
+/// `<strength>[,<radius>]` over `was`: each part given replaces its own.
+fn parse_shade(set: &str, was: [f32; 2]) -> [f32; 2] {
+    let mut shade = was;
+    for (to, v) in shade.iter_mut().zip(set.split(',')) {
+        if let Ok(v) = v.trim().parse() {
+            *to = v;
+        }
+    }
+    shade
+}
+
+/// Changes a light-estimate setting of this run at once (the F1 menu): `value` is read as at
+/// the start (an empty value unsets). False for a variable that is not one of them.
+pub(crate) fn set_live(var: &str, value: &str) -> bool {
+    let relaxed = AtomicOrdering::Relaxed;
+    match var {
+        "VICTORY_AMBIENT" => live_set().store(pack_set(parse(value)), relaxed),
+        "VICTORY_AMBIENT_SPECULAR" => live_specular().store(pack_specular(parse_specular(value)), relaxed),
+        "VICTORY_AMBIENT_REFLECT" => live_reflect().store(parse_reflect(value).to_bits(), relaxed),
+        "VICTORY_REFLECT_SMOOTH" => live_smooth().store(parse_smooth(value).to_bits(), relaxed),
+        "VICTORY_AMBIENT_AIR" => live_air().store(parse_multiple(value).to_bits(), relaxed),
+        "VICTORY_AMBIENT_ALPHA" => live_alpha().store(parse_multiple(value).to_bits(), relaxed),
+        "VICTORY_PROBE_NEUTRAL" => live_neutral().store(parse_neutral(value).unwrap_or(0.0).to_bits(), relaxed),
+        "VICTORY_AMBIENT_SHADE" | "VICTORY_AMBIENT_SHADE_RADIUS" => {
+            let was = unpack_pair(live_shade().load(relaxed));
+            let shade = if var == "VICTORY_AMBIENT_SHADE" {
+                parse_shade(value, was)
+            } else {
+                [was[0], parse_number(value).unwrap_or(0.6)]
+            };
+            live_shade().store(pack_pair(shade[0], shade[1]), relaxed);
+        }
+        _ => return false,
+    }
+    tracing::info!(var, value, "light estimate changed live");
+    true
+}
+
+/// Whether the hold of the reflections exists in this run (`VICTORY_AMBIENT_REFLECT` and
+/// `_REFLECT_IN` set at the start): only then does a change of the multiple show at once.
+pub(crate) fn reflect_hold_ready() -> bool {
+    !reflect_in().is_empty()
+}
+
+/// Whether the ray tracing builder runs, which turns every stand-in off.
+pub(crate) fn rays_run() -> bool {
+    crate::pipeline::builder_runs()
 }
 
 /// Whether a stand-in is on (for the diffuse light or for reflections):
 /// set, and the title's rays find nothing.
 pub(crate) fn on() -> bool {
-    (set() != Set::Off || specular().is_some()) && !crate::pipeline::builder_runs()
+    (set() != Set::Off || specular().is_some() || reflect_smooth() > 0.0) && !crate::pipeline::builder_runs()
 }
 
 /// `VICTORY_AMBIENT_SPECULAR=<share>[,<sky>]`: reflections whose rays found
@@ -208,8 +356,7 @@ pub(crate) const REFLECTIONS: [(u8, u32); 2] = [(1, 128), (1, 136)];
 /// from Serph91P's avatarmanz/VIctory-7900XTX#314 (6c7e3a87, GPL-3.0); the
 /// idea and the switch's name are beloooo's (VIctory-Belobug-AMD 44dcd437).
 fn reflect() -> f32 {
-    static SET: OnceLock<f32> = OnceLock::new();
-    *SET.get_or_init(|| parse_reflect(&std::env::var("VICTORY_AMBIENT_REFLECT").unwrap_or_default()))
+    f32::from_bits(live_reflect().load(AtomicOrdering::Relaxed))
 }
 
 fn parse_reflect(set: &str) -> f32 {
@@ -223,8 +370,10 @@ fn parse_reflect(set: &str) -> f32 {
 fn reflect_in() -> &'static [String] {
     static SET: OnceLock<Vec<String>> = OnceLock::new();
     SET.get_or_init(|| {
-        let held = reflect();
-        if held == 0.0 {
+        // As at the start, not as changed live: the programs are tagged when they are made.
+        let held = parse_reflect(&env("VICTORY_AMBIENT_REFLECT"));
+        // The smoothing (`VICTORY_REFLECT_SMOOTH`) follows the same programs.
+        if held == 0.0 && parse_smooth(&env("VICTORY_REFLECT_SMOOTH")) == 0.0 {
             return Vec::new();
         }
         let names = parse_reflect_in(&std::env::var("VICTORY_AMBIENT_REFLECT_IN").unwrap_or_default());
@@ -235,6 +384,42 @@ fn reflect_in() -> &'static [String] {
         }
         names
     })
+}
+
+/// `VICTORY_REFLECT_SMOOTH=<strength>` (0 to 4; unset or 0: off): after the
+/// reflections' resolves ([`reflect_in`]), an edge-aware a-trous blur of the
+/// resolved image (three rounds, 5x5 taps at steps 1, 2 and 4 texels) that
+/// softens the square tiles the screen-space pass leaves without the
+/// ray-tracing structures. The resolve's tables hold no depth of the picture,
+/// so edges are kept by the taps' relative brightness: a tap much brighter or
+/// darker than the centre counts little. Up to 1 the strength is the share of
+/// the blurred image; above 1 the brightness tolerance widens. Opt-in, live in
+/// the F1 menu in a run that started with it or with the hold.
+fn reflect_smooth() -> f32 {
+    f32::from_bits(live_smooth().load(AtomicOrdering::Relaxed))
+}
+
+fn live_smooth() -> &'static AtomicU32 {
+    static SET: OnceLock<AtomicU32> = OnceLock::new();
+    live_f32(&SET, "VICTORY_REFLECT_SMOOTH", parse_smooth)
+}
+
+fn parse_smooth(set: &str) -> f32 {
+    parse_multiple(set).min(4.0)
+}
+
+/// The most texels the smoothing's scratch holds (an image past it is left alone).
+const SMOOTH_TEXELS: u64 = 2048 * 2048;
+
+/// Reflections' resolves smoothed since the start.
+static SMOOTHED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn note_smoothed(size: [u32; 2]) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let n = SMOOTHED.fetch_add(1, Relaxed) + 1;
+    if n == 1 || n.is_multiple_of(5000) {
+        tracing::info!(n, ?size, strength = reflect_smooth(), "reflections smoothed after their resolve, since the start (VICTORY_REFLECT_SMOOTH)");
+    }
 }
 
 fn parse_reflect_in(set: &str) -> Vec<String> {
@@ -254,8 +439,8 @@ fn note_held() {
 }
 
 fn specular() -> Option<Specular> {
-    static SET: OnceLock<Option<Specular>> = OnceLock::new();
-    *SET.get_or_init(|| parse_specular(&std::env::var("VICTORY_AMBIENT_SPECULAR").unwrap_or_default()))
+    let [share, sky] = unpack_pair(live_specular().load(AtomicOrdering::Relaxed));
+    (share > 0.0).then_some(Specular { share, sky })
 }
 
 /// `VICTORY_AMBIENT_ONCE=1`: the estimate is one bounce of the light the
@@ -281,11 +466,7 @@ fn once() -> bool {
 /// The most the air scatters, as a multiple of the light around
 /// (`VICTORY_AMBIENT_AIR=<multiple>`; unset or 0: what the title has).
 fn air() -> f32 {
-    static SET: OnceLock<f32> = OnceLock::new();
-    *SET.get_or_init(|| {
-        let set = std::env::var("VICTORY_AMBIENT_AIR").unwrap_or_default();
-        set.trim().parse().ok().filter(|v: &f32| v.is_finite() && *v > 0.0).unwrap_or(0.0)
-    })
+    f32::from_bits(live_air().load(AtomicOrdering::Relaxed))
 }
 
 /// The most light transparent surfaces and particles get from around them,
@@ -303,11 +484,7 @@ fn air() -> f32 {
 /// of the sky's order and the bound changes nothing seen (the deck outside
 /// that house, the same way).
 fn alpha() -> f32 {
-    static SET: OnceLock<f32> = OnceLock::new();
-    *SET.get_or_init(|| {
-        let set = std::env::var("VICTORY_AMBIENT_ALPHA").unwrap_or_default();
-        set.trim().parse().ok().filter(|v: &f32| v.is_finite() && *v > 0.0).unwrap_or(0.0)
-    })
+    f32::from_bits(live_alpha().load(AtomicOrdering::Relaxed))
 }
 
 /// Opt-in chromatic probe-garbage scrub (`VICTORY_AMBIENT_CHROMA_SCRUB=1`; off
@@ -320,23 +497,22 @@ fn chroma_scrub() -> bool {
     *ON.get_or_init(|| chroma_scrub_for(std::env::var_os("VICTORY_AMBIENT_CHROMA_SCRUB").as_deref()))
 }
 
+/// Whether near surfaces take the light estimate instead of the larger of it
+/// and the stale tiles the probe resolve left without ray tracing
+/// (`VICTORY_AMBIENT_NEAR=1`, off by default). From ProjectLeonida/mandy
+/// b0306ef42.
+fn near_found() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| chroma_scrub_for(std::env::var_os("VICTORY_AMBIENT_NEAR").as_deref()))
+}
+
 fn chroma_scrub_for(env: Option<&std::ffi::OsStr>) -> bool {
     env.is_some_and(|v| v == "1")
 }
 
 /// Strength and radius of the creases' shade.
 fn shade() -> [f32; 2] {
-    static SET: OnceLock<[f32; 2]> = OnceLock::new();
-    *SET.get_or_init(|| {
-        let mut shade = [1.0, 0.6];
-        let set = std::env::var("VICTORY_AMBIENT_SHADE").unwrap_or_default();
-        for (to, v) in shade.iter_mut().zip(set.split(',')) {
-            if let Ok(v) = v.trim().parse() {
-                *to = v;
-            }
-        }
-        shade
-    })
+    unpack_pair(live_shade().load(AtomicOrdering::Relaxed))
 }
 
 const SOURCE: &str = r#"
@@ -359,7 +535,10 @@ Texture2D<float> depth : register(t0);
 #define SHARES (2 * CELLS + 1)
 RWStructuredBuffer<float4> cells : register(u1);
 // Three a point: red, green and blue, each a mean and a direction.
+// (The smoothing binds its scratch at u2 instead.)
+#ifndef SMOOTH
 RWStructuredBuffer<float4> points : register(u2);
+#endif
 static const float3 LUMA = float3(0.2126, 0.7152, 0.0722);
 
 // The point seen at a texel, in metres from the eye (x right, y up, z away).
@@ -553,7 +732,7 @@ void bound_light(uint3 at : SV_DispatchThreadID) {
 }
 #endif
 
-#if defined(RAISE) || defined(HOLD)
+#if defined(RAISE) || defined(HOLD) || defined(SMOOTH)
 RWTexture2D<uint> light : register(u0);
 float3 unpack(uint v) {
     return float3(v & 511, (v >> 9) & 511, (v >> 18) & 511) * exp2(float(v >> 27) - 24.0);
@@ -600,6 +779,57 @@ void hold(uint3 at : SV_DispatchThreadID) {
 }
 #endif
 
+#ifdef SMOOTH
+// One round of the reflections' smoothing (`VICTORY_REFLECT_SMOOTH`): `level`
+// is the strength, `near` the round's step in texels. `smooth_blur` writes
+// the blurred texel into the scratch (u2, one packed texel each), and
+// `smooth_copy` puts it back, so that no round reads what it wrote itself.
+RWStructuredBuffer<uint> scratch : register(u2);
+#define STEP near
+[RootSignature(RS)]
+[numthreads(8, 8, 1)]
+void smooth_blur(uint3 at : SV_DispatchThreadID) {
+    uint w, h;
+    light.GetDimensions(w, h);
+    if (at.x >= w || at.y >= h) return;
+    float3 c = unpack(light[at.xy]);
+    float lc = dot(c, LUMA);
+    // Up to 1 the share of the blur; above it, a wider brightness tolerance.
+    float share = saturate(level);
+    float sigma = 0.12 * max(level, 1.0);
+    static const float k[3] = { 0.375, 0.25, 0.0625 };
+    float3 sum = 0;
+    float total = 0;
+    int s = max(int(STEP), 1);
+    for (int y = -2; y <= 2; y++) {
+        for (int x = -2; x <= 2; x++) {
+            int2 q = clamp(int2(at.xy) + int2(x, y) * s, int2(0, 0), int2(w, h) - 1);
+            float3 t = unpack(light[q]);
+            float lt = dot(t, LUMA);
+            // Relative brightness difference: 0 alike, 1 one of them dark.
+            float d = abs(lt - lc) / (lt + lc + 1e-4);
+            float wgt = k[abs(x)] * k[abs(y)] * exp(-(d * d) / (sigma * sigma));
+            sum += wgt * t;
+            total += wgt;
+        }
+    }
+    float3 blurred = sum / max(total, 1e-6);
+    scratch[at.y * w + at.x] = pack(lerp(c, blurred, share));
+}
+
+[RootSignature(RS)]
+[numthreads(8, 8, 1)]
+void smooth_copy(uint3 at : SV_DispatchThreadID) {
+    uint w, h;
+    light.GetDimensions(w, h);
+    if (at.x >= w || at.y >= h) return;
+    light[at.xy] = scratch[at.y * w + at.x];
+}
+#endif
+
+#ifndef NEAR_FOUND
+#define NEAR_FOUND 0
+#endif
 #ifdef RAISE
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
@@ -685,7 +915,14 @@ void raise(uint3 at : SV_DispatchThreadID) {
     float top = max(dot(found, LUMA) * most, 1e-6);
     float has = dot(was, LUMA);
     was *= min(1.0, top / max(has, 1e-6));
-    float3 now = max(was, found);
+    // VICTORY_AMBIENT_NEAR: without ray tracing the probe resolve leaves
+    // stale 16x16 tiles where its probes found nothing, and `max` kept them
+    // as a mosaic / stale light on near surfaces. Near surfaces take the
+    // estimate; past 100 m what was there comes back, fully by 250 m, for the
+    // sky's light. After ProjectLeonida/mandy b0306ef42 (cool_fox b0906d4,
+    // its issue #151, GPL-3.0).
+    float far_off = NEAR_FOUND ? saturate((c.z - 100.0) / 150.0) : 1.0;
+    float3 now = lerp(found, max(was, found), far_off);
     light[p] = pack(now);
     if (once > 0.0) {
         // At the places the next keep reads, the share of the light that is
@@ -721,6 +958,9 @@ struct Pass {
     hold: Option<ID3D12PipelineState>,
     /// `None`: it did not compile (the others stand all the same).
     bound: Option<ID3D12PipelineState>,
+    /// The reflections' smoothing (`VICTORY_REFLECT_SMOOTH`): its two passes
+    /// and scratch, made with the hold's programs tagged ([`reflect_in`]).
+    smooth: Option<(ID3D12PipelineState, ID3D12PipelineState, ID3D12Resource)>,
     cells: ID3D12Resource,
     points: ID3D12Resource,
 }
@@ -732,7 +972,7 @@ unsafe impl Sync for Pass {}
 fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -> windows::core::Result<Pass> {
     let mut root: Option<ID3D12RootSignature> = None;
     let mut pipeline = |part: &str, entry| -> windows::core::Result<ID3D12PipelineState> {
-        let code = crate::host::compile(&format!("#define {part}\n{SOURCE}"), entry, s!("cs_5_1"))?;
+        let code = crate::host::compile(&format!("#define {part}\n#define NEAR_FOUND {}\n{SOURCE}", u32::from(near_found())), entry, s!("cs_5_1"))?;
         // SAFETY: the root signature is inside the shader; plain creations.
         unsafe {
             if root.is_none() {
@@ -763,6 +1003,19 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
     let bound = pipeline("BOUND", s!("bound_light"))
         .inspect_err(|e| tracing::warn!(error = %e, "no stand-in for reflections without the scene's depth"))
         .ok();
+    let smooth = if reflect_in().is_empty() {
+        None
+    } else {
+        let blur = pipeline("SMOOTH", s!("smooth_blur"));
+        let copy = pipeline("SMOOTH", s!("smooth_copy"));
+        match (blur, copy, buffer(SMOOTH_TEXELS * 4)) {
+            (Ok(blur), Ok(copy), Some(scratch)) => Some((blur, copy, scratch)),
+            (blur, copy, _) => {
+                tracing::warn!(blur = ?blur.err(), copy = ?copy.err(), "no smoothing of the reflections");
+                None
+            }
+        }
+    };
     let made = |bytes| buffer(bytes).ok_or_else(windows::core::Error::empty);
     Ok(Pass {
         root: root.ok_or_else(windows::core::Error::empty)?,
@@ -775,6 +1028,7 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
         reflect,
         hold,
         bound,
+        smooth,
         cells: made(CELL_BYTES)?,
         points: made(POINT_BYTES)?,
     })
@@ -855,8 +1109,7 @@ fn parse_neutral(value: &str) -> Option<f32> {
 }
 
 pub(crate) fn neutral_level() -> Option<f32> {
-    static LEVEL: OnceLock<Option<f32>> = OnceLock::new();
-    *LEVEL.get_or_init(|| parse_neutral(&std::env::var("VICTORY_PROBE_NEUTRAL").unwrap_or_default()))
+    Some(f32::from_bits(live_neutral().load(AtomicOrdering::Relaxed))).filter(|v| *v > 0.0)
 }
 
 fn neutral_image(role: Role, desc: &D3D12_RESOURCE_DESC) -> bool {
@@ -1144,11 +1397,18 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
     let Some(pass) = pass() else {
         return false;
     };
+    // The reflections' smoothing, which needs neither the estimate nor the hold.
+    let smooth = if role == Role::Reflect && pass.smooth.is_some() && !crate::pipeline::builder_runs() {
+        reflect_smooth()
+    } else {
+        0.0
+    };
     // The share of the estimate, and the constant (for reflections: the
     // share of the title's sky kept); the keep runs for either stand-in.
     let (level, constant) = match (role, set(), specular()) {
         (Role::Miss, _, Some(s)) => (s.share, s.sky),
         (Role::Miss, _, None) => return false,
+        (Role::Reflect, Set::Off, _) if smooth > 0.0 => (0.0, 0.0),
         (Role::Radiance, Set::Off, Some(_)) => (0.0, 0.0),
         (_, Set::Off, _) => return false,
         (_, Set::Estimate(level), _) => (level, 0.0f32),
@@ -1159,7 +1419,9 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
         if role == Role::Miss {
             note_miss(MissNote::NotReady);
         }
-        return false;
+        if smooth == 0.0 {
+            return false;
+        }
     }
     if role == Role::Air && (constant > 0.0 || air() == 0.0) {
         return false;
@@ -1168,7 +1430,15 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
         return false;
     }
     // The traced reflections are the title's own while its rays run.
-    if role == Role::Reflect && (pass.hold.is_none() || crate::pipeline::builder_runs()) {
+    // A multiple of 0 (turned off live) leaves them as the title has them, not black.
+    // The hold needs the estimate made (or the constant); the smoothing does not.
+    let hold_on = role == Role::Reflect
+        && pass.hold.is_some()
+        && reflect() != 0.0
+        && !crate::pipeline::builder_runs()
+        && set() != Set::Off
+        && (constant > 0.0 || KEPT.load(Ordering::Relaxed));
+    if role == Role::Reflect && !hold_on && smooth == 0.0 {
         return false;
     }
     static SAID: Mutex<u32> = Mutex::new(0);
@@ -1181,6 +1451,11 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
     }
     list.keep(&pass.cells);
     list.keep(&pass.points);
+    if smooth > 0.0
+        && let Some((_, _, scratch)) = &pass.smooth
+    {
+        list.keep(scratch);
+    }
     let [strength, radius] = shade();
     let floats = [level, constant, strength, radius, 0.1, 0.45];
     let mut words = [0u32; 13];
@@ -1229,9 +1504,24 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
                 run(&pass.raise, views.size[0].div_ceil(8), views.size[1].div_ceil(8), 1);
             }
             Role::Reflect => {
-                if let Some(hold) = &pass.hold {
+                if hold_on && let Some(hold) = &pass.hold {
                     run(hold, views.size[0].div_ceil(8), views.size[1].div_ceil(8), 1);
                     note_held();
+                }
+                let texels = u64::from(views.size[0]) * u64::from(views.size[1]);
+                if smooth > 0.0
+                    && texels <= SMOOTH_TEXELS
+                    && let Some((blur, copy, scratch)) = &pass.smooth
+                {
+                    l.SetComputeRootUnorderedAccessView(4, scratch.GetGPUVirtualAddress());
+                    l.SetComputeRoot32BitConstants(0, 1, std::ptr::from_ref(&smooth.to_bits()).cast(), 0);
+                    let groups = (views.size[0].div_ceil(8), views.size[1].div_ceil(8));
+                    for step in [1.0f32, 2.0, 4.0] {
+                        l.SetComputeRoot32BitConstants(0, 1, std::ptr::from_ref(&step.to_bits()).cast(), 4);
+                        run(blur, groups.0, groups.1, 1);
+                        run(copy, groups.0, groups.1, 1);
+                    }
+                    note_smoothed(views.size);
                 }
             }
             Role::Miss => {
@@ -1264,9 +1554,13 @@ mod tests {
             ("AIR", s!("clear_air")),
             ("REFLECT", s!("reflect_light")),
             ("BOUND", s!("bound_light")),
+            ("HOLD", s!("hold")),
+            ("SMOOTH", s!("smooth_blur")),
+            ("SMOOTH", s!("smooth_copy")),
         ];
         for (part, entry) in passes {
             let code = crate::host::compile(&format!("#define {part}
+#define NEAR_FOUND 1
 {SOURCE}"), entry, s!("cs_5_1"));
             assert!(code.is_ok(), "{part}: {:?}", code.err());
         }
@@ -1413,6 +1707,27 @@ mod tests {
         assert_eq!(parse("0.8"), Set::Estimate(0.8));
         assert_eq!(parse("constant:0.3"), Set::Constant(0.3));
         assert_eq!(parse("constant:nan"), Set::Off);
+    }
+
+    #[test]
+    fn live_settings_pack_and_parse() {
+        for set in [Set::Off, Set::Estimate(0.5), Set::Estimate(1.25), Set::Constant(0.3)] {
+            assert_eq!(unpack_set(pack_set(set)), set);
+        }
+        assert_eq!(unpack_pair(pack_pair(1.0, 0.6)), [1.0, 0.6]);
+        let s = Specular { share: 0.6, sky: 0.25 };
+        let [share, sky] = unpack_pair(pack_specular(Some(s)));
+        assert_eq!(Specular { share, sky }, s);
+        assert_eq!(pack_specular(None), 0);
+        assert_eq!(parse_multiple(""), 0.0);
+        assert_eq!(parse_multiple("1.5"), 1.5);
+        assert_eq!(parse_multiple("-1"), 0.0);
+        assert_eq!(parse_multiple("nan"), 0.0);
+        assert_eq!(parse_shade("", [1.0, 0.6]), [1.0, 0.6]);
+        assert_eq!(parse_shade("0.5", [1.0, 0.8]), [0.5, 0.8]);
+        assert_eq!(parse_shade("0.5,0.3", [1.0, 0.8]), [0.5, 0.3]);
+        assert_eq!(parse_neutral("0"), None);
+        assert_eq!(parse_neutral("3"), Some(2.0));
     }
 
     #[test]

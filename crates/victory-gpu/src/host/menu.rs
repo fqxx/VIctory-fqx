@@ -164,6 +164,7 @@ const STAGES: &[(&str, &str)] = &[("2", "2"), ("1", "1"), ("0", "0 OFF")];
 #[rustfmt::skip]
 const ITEMS: &[Item] = &[
     // The launcher's own choices.
+    Item { var: "", label: "PICTURE AND FRAME RATE", values: &[], live: false },
     Item { var: "VICTORY_MENU_DLSS", label: "DLSS", values: &[("quality", "QUALITY"), ("balanced", "BALANCED"), ("performance", "PERFORMANCE"), ("ultraperformance", "ULTRA PERFORMANCE"), ("dlaa", "DLAA (NATIVE)"), ("off", "OFF")], live: false },
     Item { var: "VICTORY_MENU_FRAMEGEN", label: "FRAME GENERATION", values: &[("0", "OFF"), ("2", "2X"), ("3", "3X"), ("4", "4X"), ("5", "5X"), ("6", "6X (MOST)")], live: false },
     // DLSS Frame Generation where it runs (RTX 40 and later), else AMD's FSR 3 (2X only).
@@ -171,31 +172,44 @@ const ITEMS: &[Item] = &[
     // Someone else's mod (apps\victory\src\play.rs): downloaded at the next start, then loaded.
     Item { var: MFG, label: "MFG UNLOCKER (MOD, RTX 20/30)", values: UNSET_ON, live: false },
     Item { var: "VICTORY_MENU_FPS", label: "FRAME RATE CAP", values: &[("1000", "NONE"), ("120", "120"), ("60", "60"), ("30", "30 (THE GAME)")], live: false },
+    Item { var: "", label: "SCREEN AND OVERLAY", values: &[], live: false },
     Item { var: "VICTORY_FPS_LINE", label: "FPS AT THE TOP", values: &[("1", "ON"), ("0", "OFF")], live: true },
     Item { var: "VICTORY_PANEL", label: "STATS PANEL (F3)", values: &[("0", "OFF"), ("1", "ON")], live: true },
     Item { var: "VICTORY_ADVISOR", label: "WHAT LIMITS FPS (EXPLAINED)", values: &[("0", "OFF"), ("1", "ON")], live: true },
     Item { var: "VICTORY_FULLSCREEN", label: "FULLSCREEN (NO BORDER)", values: UNSET_ON, live: false },
+    Item { var: "", label: "INPUT", values: &[], live: false },
     Item { var: "VICTORY_MOUSE_CAPTURE", label: "MOUSE CAPTURE", values: UNSET_ON, live: false },
     // Keys and sensitivity in bindings.ini in %LOCALAPPDATA%\victory (apps\victory\src\play.rs).
     Item { var: "VICTORY_MNK", label: "MOUSE AND KEYBOARD", values: UNSET_ON, live: false },
     Item { var: BINDS, label: "KEY BINDINGS", values: &[("", "ENTER OPENS")], live: false },
     Item { var: "VICTORY_VEHICLE_AUTO_CENTER", label: "VEHICLE AUTO-CENTER", values: UNSET_ON, live: true },
     Item { var: "VICTORY_IME_ENGLISH", label: "ENGLISH KEYBOARD", values: UNSET_ON, live: false },
+    Item { var: "", label: "CONSOLE AND RESOLUTION", values: &[], live: false },
     Item { var: "VICTORY_MENU_CONSOLE", label: "CONSOLE", values: &[("series-x", "SERIES X"), ("series-s", "SERIES S (FASTER)")], live: false },
     Item { var: X_RES, label: "SERIES X PICTURE", values: &[("1440", "2560X1440"), ("1080to1440", "1080P TO 1440P"), ("4k", "3840X2160")], live: false },
     // In place of SERIES X PICTURE when CONSOLE is Series S.
     Item { var: S_RES, label: "SERIES S PICTURE", values: &[("1080", "1920X1080 (DLAA)"), ("720", "1280X720 (THE GAME)"), ("626", "1113X626"), ("540", "960X540"), ("360", "640X360 (FASTEST)")], live: false },
     // The layer's switches.
     Item { var: "VICTORY_DLSS_PRESET", label: "DLSS MODEL", values: &[("", "DEFAULT"), ("k", "K"), ("j", "J"), ("m", "M"), ("l", "L")], live: false },
-    Item { var: "VICTORY_AMBIENT", label: "LIGHT ESTIMATE", values: &[("0.8", "0.8"), ("1", "1"), ("0.5", "0.5"), ("", "OFF")], live: false },
-    Item { var: "VICTORY_PROBE_NEUTRAL", label: "NEUTRAL PROBE LIGHT", values: &[("0.3", "ON"), ("0", "OFF")], live: false },
-    Item { var: "VICTORY_AMBIENT_SPECULAR", label: "REFLECTION ESTIMATE", values: ON_UNSET, live: false },
-    Item { var: "VICTORY_AMBIENT_AIR", label: "FOG CAP", values: &[("1.5", "1.5"), ("1", "1"), ("2", "2"), ("", "NONE")], live: false },
+    // The light estimate (`crate::ambient`): sliders ([`SLIDERS`]), changed live.
+    Item { var: "", label: "LIGHT ESTIMATE (LIVE)", values: &[], live: false },
+    Item { var: "VICTORY_AMBIENT", label: "LIGHT ESTIMATE", values: &[], live: true },
+    Item { var: "VICTORY_AMBIENT_AIR", label: "FOG CAP", values: &[], live: true },
+    Item { var: "VICTORY_AMBIENT_ALPHA", label: "PARTICLE LIGHT CAP", values: &[], live: true },
+    Item { var: "VICTORY_AMBIENT_SHADE", label: "CREASE SHADE", values: &[], live: true },
+    Item { var: "VICTORY_AMBIENT_SHADE_RADIUS", label: "CREASE SHADE RADIUS (M)", values: &[], live: true },
+    Item { var: "VICTORY_PROBE_NEUTRAL", label: "NEUTRAL PROBE LIGHT", values: &[], live: true },
+    Item { var: "VICTORY_AMBIENT_SPECULAR", label: "REFLECTION ESTIMATE", values: ON_UNSET, live: true },
+    Item { var: REFLECT, label: "REFLECTION HOLD", values: &[], live: true },
+    Item { var: SMOOTH, label: "REFLECTION SMOOTHING", values: &[], live: true },
+    Item { var: LIGHT_RESET, label: "RESET LIGHT ESTIMATE", values: &[("", "ENTER RESETS")], live: false },
+    Item { var: "", label: "RAYS AND WATER", values: &[], live: false },
     Item { var: "VICTORY_BVH_BUILDER", label: "RAY TRACING", values: UNSET_ON, live: false },
     // On unless "0": a file saved by an earlier version holds an empty value (its OFF) or "1",
     // and both start it on, so nobody keeps it off from before by accident (2026-11-27).
     Item { var: "VICTORY_WATER_LIGHT", label: "WATER LIGHT", values: &[("", "ON"), ("0", "OFF")], live: false },
     Item { var: "VICTORY_LEAVE_OUT", label: "FACE RELOCATION AND HEAT HAZE", values: &[("02384a60fda6f2d0,731a39171b568298", "LEFT OUT"), ("", "RUN (SLOWER, SMEARS)")], live: false },
+    Item { var: "", label: "PERFORMANCE (ADVANCED)", values: &[], live: false },
     Item { var: "VICTORY_EARLY_DEPTH", label: "EARLY DEPTH TEST", values: ON_UNSET, live: false },
     Item { var: "VICTORY_WC_NO_BACK", label: "SKIP BIG COPY-BACKS", values: ON_UNSET, live: false },
     Item { var: "VICTORY_SOFT_VIEWS", label: "SOFT VIEWS (NO CUT FREEZES)", values: &[("copies", "ON"), ("", "OFF")], live: false },
@@ -333,8 +347,151 @@ fn new_console(command_line: &str) -> std::io::Result<()> {
 /// Whether a change of `item` shows at once. Frame generation does when this run started with
 /// it ready (the launcher asks for that whenever Streamline is there).
 fn live(item: &Item) -> bool {
+    if is_light(item.var) {
+        // Off while the ray tracing builder runs; the hold only if this run made it.
+        return !crate::ambient::rays_run()
+            && (!matches!(item.var, REFLECT | SMOOTH) || crate::ambient::reflect_hold_ready());
+    }
     item.live || (item.var == "VICTORY_MENU_FRAMEGEN" && crate::streamline::framegen_live())
 }
+
+/// The reflections' hold: live only in a run that started with it (`VICTORY_AMBIENT_REFLECT_IN`
+/// picks, when the title's programs are made, the ones it follows).
+const REFLECT: &str = "VICTORY_AMBIENT_REFLECT";
+
+/// The reflections' smoothing (`crate::ambient`, `VICTORY_REFLECT_SMOOTH`): live, like the
+/// hold, only in a run that started with one of them.
+const SMOOTH: &str = "VICTORY_REFLECT_SMOOTH";
+
+/// The line that puts every light-estimate row back to the play defaults: a setting of one
+/// value, never saved.
+const LIGHT_RESET: &str = "VICTORY_MENU_LIGHT_RESET";
+
+/// The play defaults of the light-estimate rows (`apps/victory/src/play.rs`, the defaults
+/// list; "": not set there, the build's own).
+const LIGHT_DEFAULTS: [(&str, &str); 9] = [
+    ("VICTORY_AMBIENT", "0.8"),
+    ("VICTORY_AMBIENT_AIR", "1.5"),
+    ("VICTORY_AMBIENT_ALPHA", "4"),
+    ("VICTORY_AMBIENT_SHADE", ""),
+    ("VICTORY_AMBIENT_SHADE_RADIUS", ""),
+    ("VICTORY_PROBE_NEUTRAL", ""),
+    ("VICTORY_AMBIENT_SPECULAR", "1"),
+    (REFLECT, "1"),
+    (SMOOTH, ""),
+];
+
+/// A setting changed by steps between two ends, drawn as a bar.
+struct Slider {
+    var: &'static str,
+    min: f32,
+    max: f32,
+    step: f32,
+    /// What the build takes while the variable is not set.
+    unset: f32,
+    /// What is written at `min` (`None`: the number): the "off" each variable has.
+    at_min: Option<&'static str>,
+}
+
+const SLIDERS: &[Slider] = &[
+    Slider { var: "VICTORY_AMBIENT", min: 0.0, max: 2.0, step: 0.05, unset: 0.0, at_min: Some("") },
+    Slider { var: "VICTORY_AMBIENT_AIR", min: 0.0, max: 4.0, step: 0.1, unset: 0.0, at_min: Some("") },
+    Slider { var: "VICTORY_AMBIENT_ALPHA", min: 0.0, max: 8.0, step: 0.25, unset: 0.0, at_min: Some("") },
+    Slider { var: "VICTORY_AMBIENT_SHADE", min: 0.0, max: 2.0, step: 0.05, unset: 1.0, at_min: None },
+    Slider { var: "VICTORY_AMBIENT_SHADE_RADIUS", min: 0.1, max: 2.0, step: 0.05, unset: 0.6, at_min: None },
+    Slider { var: "VICTORY_PROBE_NEUTRAL", min: 0.0, max: 2.0, step: 0.05, unset: 0.0, at_min: Some("0") },
+    Slider { var: REFLECT, min: 0.0, max: 4.0, step: 0.1, unset: 0.0, at_min: Some("") },
+    Slider { var: SMOOTH, min: 0.0, max: 4.0, step: 0.1, unset: 0.0, at_min: Some("") },
+];
+
+const SLIDER_CELLS: usize = 8;
+
+fn slider(var: &str) -> Option<&'static Slider> {
+    SLIDERS.iter().find(|s| s.var == var)
+}
+
+/// A group's title row: shown, never picked.
+fn is_header(item: &Item) -> bool {
+    item.var.is_empty()
+}
+
+/// The settings of the light estimate, which change live.
+fn is_light(var: &str) -> bool {
+    slider(var).is_some() || var == "VICTORY_AMBIENT_SPECULAR"
+}
+
+/// A value as the settings file holds it: two places at most, no zeros at the end ("0.8", "4").
+fn number_text(v: f32) -> String {
+    let text = format!("{v:.2}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+/// A slider's value split into what stays (`constant:` before a light estimate, `,<radius>`
+/// after a crease shade) and its number (`unset` when not set or not a number).
+fn slider_parts<'a>(s: &Slider, value: &'a str) -> (&'a str, f32, &'a str) {
+    let (prefix, rest) = match value.strip_prefix("constant:") {
+        Some(rest) => ("constant:", rest),
+        None => ("", value),
+    };
+    let (number, suffix) = match rest.find(',') {
+        Some(at) => (&rest[..at], &rest[at..]),
+        None => (rest, ""),
+    };
+    let number = number.trim();
+    let v = if number.is_empty() { s.unset } else { number.parse::<f32>().ok().filter(|v| v.is_finite()).unwrap_or(s.min) };
+    (prefix, v, suffix)
+}
+
+/// The value `step` (+1 / -1) steps on from `value`, held between the slider's ends.
+fn slide(s: &Slider, value: &str, step: isize) -> String {
+    let (prefix, v, suffix) = slider_parts(s, value);
+    let steps = ((s.max - s.min) / s.step).round() as isize;
+    let at = (((v - s.min) / s.step).round() as isize + step).clamp(0, steps);
+    let next = s.min + at as f32 * s.step;
+    match s.at_min {
+        Some(off) if at == 0 && prefix.is_empty() && suffix.is_empty() => off.to_owned(),
+        _ => format!("{prefix}{}{suffix}", number_text(next)),
+    }
+}
+
+/// A slider's value as a bar and its number ("OFF" at an "off" end).
+fn slider_shown(s: &Slider, value: &str) -> String {
+    let (prefix, v, suffix) = slider_parts(s, value);
+    if s.at_min.is_some_and(|off| off == value) || (value.is_empty() && s.unset == 0.0) {
+        return "OFF".to_owned();
+    }
+    let filled = (((v - s.min) / (s.max - s.min)).clamp(0.0, 1.0) * SLIDER_CELLS as f32).round() as usize;
+    let mut text = format!("{}{} {}", "=".repeat(filled), "-".repeat(SLIDER_CELLS - filled), number_text(v));
+    if !prefix.is_empty() {
+        text.push_str(" CONST");
+    }
+    if !suffix.is_empty() {
+        text.push_str(&suffix.to_ascii_uppercase());
+    }
+    text
+}
+
+/// Whether the line picked is a slider (Left/Right held repeat only then).
+fn slider_picked() -> &'static AtomicBool {
+    static PICKED: AtomicBool = AtomicBool::new(false);
+    &PICKED
+}
+
+const ABOUT_LIGHT: [&str; 3] = [
+    "LIVE: LEFT/RIGHT (HOLD TO SLIDE) CHANGES IT AT ONCE",
+    "AND SAVES IT. NONE OF THIS ACTS WHILE RAY TRACING RUNS.",
+    "THE PROGRAMS IT FOLLOWS ARE PICKED AT START (REFLECT_IN).",
+];
+const ABOUT_REFLECT_RESTART: [&str; 3] = [
+    "THIS RUN STARTED WITHOUT THE REFLECTION HOLD, SO A CHANGE",
+    "APPLIES AT THE NEXT START (SAVE AND RESTART). AFTER THAT",
+    "IT CHANGES LIVE, AND 0 TURNS IT OFF.",
+];
+const ABOUT_RAYS: [&str; 3] = [
+    "RAY TRACING RUNS IN THIS START: THE LIGHT ESTIMATE IS OFF.",
+    "A CHANGE APPLIES AT A START WITHOUT RAY TRACING.",
+    "",
+];
 
 /// Whether the frame-rate line is shown at the top while the menu is closed
 /// (`VICTORY_FPS_LINE=0`: not; the menu changes it).
@@ -372,6 +529,9 @@ fn index_of(item: &Item, value: &str) -> Option<usize> {
 /// and a value the launcher did not set (a start without play.ps1) as
 /// "NOT SET" rather than a blank.
 fn shown_value(item: &Item, value: &str) -> String {
+    if let Some(s) = slider(item.var) {
+        return slider_shown(s, value);
+    }
     if item.var == S_RES
         && s_at_1440()
         && let Some((_, label)) = S_AT_1440.iter().find(|(v, _)| *v == value)
@@ -392,17 +552,27 @@ fn keys() -> &'static Mutex<Vec<u16>> {
     KEYS.get_or_init(|| {
         let _ = std::thread::Builder::new().name("settings menu keys".into()).spawn(|| {
             const WATCHED: [u16; 7] = [VK_F1, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_ESCAPE];
+            // Left/Right held on a slider repeat: after 300 ms, every 40 ms.
+            const REPEAT_AFTER: u32 = 30;
+            const REPEAT_EVERY: u32 = 4;
             let mut was = [false; WATCHED.len()];
+            let mut held = [0u32; WATCHED.len()];
             loop {
                 std::thread::sleep(Duration::from_millis(10));
                 let mut process = 0;
                 // SAFETY: plain queries; room for the answer.
                 unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut process) };
                 let ours = process == std::process::id();
+                let repeats = slider_picked().load(Ordering::Relaxed) && crate::SETTINGS_MENU_OPEN.load(Ordering::Relaxed);
                 for (i, &vk) in WATCHED.iter().enumerate() {
                     // SAFETY: a plain query.
                     let down = ours && unsafe { GetAsyncKeyState(i32::from(vk)) } < 0;
-                    if down && !was[i] {
+                    held[i] = if down { held[i].saturating_add(1) } else { 0 };
+                    let repeat = repeats
+                        && matches!(vk, VK_LEFT | VK_RIGHT)
+                        && held[i] > REPEAT_AFTER
+                        && (held[i] - REPEAT_AFTER).is_multiple_of(REPEAT_EVERY);
+                    if (down && !was[i]) || repeat {
                         keys().lock().unwrap_or_else(|e| e.into_inner()).push(vk);
                     }
                     was[i] = down;
@@ -546,7 +716,7 @@ impl Menu {
                 }
             })
             .collect();
-        Menu { started: values.clone(), values, at: 0, note: String::new(), changed: true, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false, binds: None }
+        Menu { started: values.clone(), values, at: 1, note: String::new(), changed: true, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false, binds: None }
     }
 
     fn open() -> bool {
@@ -576,7 +746,7 @@ impl Menu {
 
     /// The row shown `step` (+1 / -1) from the one picked, round the ends.
     fn step(&self, step: isize) -> usize {
-        let rows = self.rows();
+        let rows: Vec<usize> = self.rows().into_iter().filter(|r| !ITEMS.get(*r).is_some_and(is_header)).collect();
         let n = rows.len() as isize;
         match rows.iter().position(|r| *r == self.at) {
             Some(p) => rows[(p as isize + step).rem_euclid(n) as usize],
@@ -602,7 +772,9 @@ impl Menu {
         ];
         for &row in &rows[first..(first + ROWS).min(total)] {
             let cursor = if row == self.at { '>' } else { ' ' };
-            let line = if let Some(item) = ITEMS.get(row) {
+            let line = if let Some(header) = ITEMS.get(row).filter(|i| is_header(i)) {
+                format!("-- {} --", header.label)
+            } else if let Some(item) = ITEMS.get(row) {
                 let value = &self.values[row];
                 let shown = shown_value(item, value);
                 let mark = if *value != self.started[row] { if live(item) { " *LIVE" } else { " *" } } else if live(item) { " LIVE" } else { "" };
@@ -635,6 +807,17 @@ impl Menu {
             && !matches!(self.values[self.at].as_str(), "" | "0")
         {
             ABOUT_FRAMEGEN_RESTART
+        } else if ITEMS.get(self.at).is_some_and(|i| is_light(i.var)) {
+            if crate::ambient::rays_run() {
+                ABOUT_RAYS
+            } else if self.at < ITEMS.len()
+                && matches!(ITEMS[self.at].var, REFLECT | SMOOTH)
+                && !crate::ambient::reflect_hold_ready()
+            {
+                ABOUT_REFLECT_RESTART
+            } else {
+                ABOUT_LIGHT
+            }
         } else {
             [""; 3]
         };
@@ -708,6 +891,17 @@ impl Menu {
     /// Changes item `i` by `step` (+1 / -1) through its values.
     fn change(&mut self, i: usize, step: isize) {
         let item = &ITEMS[i];
+        if item.var == LIGHT_RESET || is_header(item) {
+            return;
+        }
+        if let Some(s) = slider(item.var) {
+            self.values[i] = slide(s, &self.values[i], step);
+            if live(item) {
+                self.apply_live(i);
+            }
+            self.note.clear();
+            return;
+        }
         let n = item.values.len() as isize;
         let now = index_of(item, &self.values[i]).map_or(-1, |x| x as isize);
         let next = if now < 0 { if step > 0 { 0 } else { n - 1 } } else { (now + step).rem_euclid(n) };
@@ -762,6 +956,9 @@ impl Menu {
             "VICTORY_FPS_LINE" => fps_line_on().store(value != "0", Ordering::Relaxed),
             "VICTORY_PANEL" => super::panel::shown().store(value == "1", Ordering::Relaxed),
             "VICTORY_ADVISOR" => super::panel::advisor_shown().store(value == "1", Ordering::Relaxed),
+            var if is_light(var) => {
+                crate::ambient::set_live(var, value);
+            }
             _ => {}
         }
     }
@@ -980,6 +1177,20 @@ impl Menu {
         }
     }
 
+    /// Puts every light-estimate row back to the play defaults, live where it can, and saves.
+    fn reset_light(&mut self) {
+        for (var, default) in LIGHT_DEFAULTS {
+            let Some(i) = ITEMS.iter().position(|item| item.var == var) else { continue };
+            default.clone_into(&mut self.values[i]);
+            if live(&ITEMS[i]) {
+                self.apply_live(i);
+            }
+        }
+        if self.save() {
+            self.note = "LIGHT ESTIMATE BACK TO THE PLAY DEFAULTS".to_owned();
+        }
+    }
+
     /// A frame was presented: the keys pressed since the last one.
     pub(super) fn frame(&mut self) {
         self.warmup();
@@ -1078,6 +1289,7 @@ impl Menu {
                     }
                     None => BINDS_OFF.clone_into(&mut self.note),
                 },
+                VK_RETURN if ITEMS.get(self.at).is_some_and(|i| i.var == LIGHT_RESET) => self.reset_light(),
                 VK_RETURN if self.at < ITEMS.len() => self.change_and_save(self.at, 1),
                 VK_RETURN => match self.at - ITEMS.len() {
                     0 => {
@@ -1107,6 +1319,11 @@ impl Menu {
             }
             self.changed = true;
         }
+        let on_slider = Self::open()
+            && !self.picking
+            && self.binds.is_none()
+            && ITEMS.get(self.at).is_some_and(|i| slider(i.var).is_some() && live(i));
+        slider_picked().store(on_slider, Ordering::Relaxed);
         self.hear_binding();
     }
 
@@ -1341,6 +1558,48 @@ mod binds {
 mod tests {
     use super::*;
 
+    #[test]
+    fn light_sliders_step_clamp_and_keep_their_parts() {
+        let share = slider("VICTORY_AMBIENT").unwrap();
+        assert_eq!(slide(share, "0.5", 1), "0.55");
+        assert_eq!(slide(share, "0.8", -1), "0.75");
+        assert_eq!(slide(share, "0.05", -1), "", "the bottom end unsets it");
+        assert_eq!(slide(share, "", -1), "");
+        assert_eq!(slide(share, "", 1), "0.05");
+        assert_eq!(slide(share, "2", 1), "2", "held at the top end");
+        assert_eq!(slide(share, "constant:0.3", 1), "constant:0.35");
+        assert_eq!(slide(share, "constant:0.05", -1), "constant:0");
+        let shade = slider("VICTORY_AMBIENT_SHADE").unwrap();
+        assert_eq!(slide(shade, "", 1), "1.05", "unset is the build's 1");
+        assert_eq!(slide(shade, "1,0.8", -1), "0.95,0.8", "the radius stays");
+        assert_eq!(slide(shade, "0.05", -1), "0");
+        let neutral = slider("VICTORY_PROBE_NEUTRAL").unwrap();
+        assert_eq!(slide(neutral, "0.05", -1), "0");
+        assert_eq!(slide(neutral, "0", 1), "0.05");
+        let alpha = slider("VICTORY_AMBIENT_ALPHA").unwrap();
+        assert_eq!(slide(alpha, "4", 1), "4.25");
+        let air = slider("VICTORY_AMBIENT_AIR").unwrap();
+        // Many steps on, the text stays short and lands on the steps.
+        let mut v = "1.5".to_owned();
+        for _ in 0..7 {
+            v = slide(air, &v, 1);
+        }
+        assert_eq!(v, "2.2");
+        assert_eq!(slider_shown(share, ""), "OFF");
+        assert_eq!(slider_shown(neutral, "0"), "OFF");
+        assert_eq!(slider_shown(share, "1"), "====---- 1");
+        assert_eq!(slider_shown(shade, "1,0.8"), "====---- 1,0.8");
+        // The longest row fits the box.
+        let longest = format!("> {:<27} < {} > *LIVE", "CREASE SHADE RADIUS (M)", slider_shown(share, "constant:1.25"));
+        assert!(longest.len() <= COLUMNS as usize, "{longest}");
+        for item in ITEMS.iter().filter(|i| slider(i.var).is_some()) {
+            assert!(item.label.len() <= 27, "{}", item.label);
+        }
+        for s in SLIDERS {
+            assert!(ITEMS.iter().any(|i| i.var == s.var), "{} has a row", s.var);
+        }
+    }
+
     /// A mark that lands ends the warm-up; one that cannot (here, beside a
     /// file of the same name) does not: the launcher arms a new warm-up
     /// whenever no mark exists, and a restart without one would come back
@@ -1418,6 +1677,8 @@ mod tests {
                     assert_eq!(about, ABOUT_MFG);
                 } else if at < ITEMS.len() && ITEMS[at].var == S_RES {
                     assert_eq!(about, ABOUT_S_RES);
+                } else if at < ITEMS.len() && is_light(ITEMS[at].var) {
+                    assert!(about == ABOUT_LIGHT || about == ABOUT_REFLECT_RESTART || about == ABOUT_RAYS, "{about:?}");
                 } else {
                     assert!(about.iter().all(String::is_empty), "{about:?}");
                 }
@@ -1481,7 +1742,7 @@ mod tests {
         "series-s".clone_into(&mut menu.values[console]);
         assert!(shown(&menu, "SERIES S PICTURE") && !shown(&menu, "SERIES X PICTURE"));
         assert_eq!(menu.step(1), s);
-        assert_eq!(menu.step(-1), console - 1);
+        assert_eq!(menu.step(-1), console - 2, "up skips the group's title");
         // the size and DLSS's mode follow each other on Series S
         "quality".clone_into(&mut menu.values[dlss]);
         "720".clone_into(&mut menu.values[s]);
@@ -1542,15 +1803,15 @@ mod tests {
 
     #[test]
     fn values_cycle_both_ways() {
-        let mut menu = Menu { values: ITEMS.iter().map(|i| i.values[0].0.to_owned()).collect(), started: Vec::new(), at: 0, note: String::new(), changed: false, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false, binds: None };
+        let mut menu = Menu { values: ITEMS.iter().map(|i| i.values.first().map_or("", |v| v.0).to_owned()).collect(), started: Vec::new(), at: 0, note: String::new(), changed: false, painted: None, buffers: None, failed: false, imports: Vec::new(), import_at: 0, picking: false, binds: None };
         menu.started = menu.values.clone();
-        let n = ITEMS[0].values.len();
+        let n = ITEMS[1].values.len();
         for _ in 0..n {
-            menu.change(0, 1);
+            menu.change(1, 1);
         }
-        assert_eq!(menu.values[0], ITEMS[0].values[0].0);
-        menu.change(0, -1);
-        assert_eq!(menu.values[0], ITEMS[0].values[n - 1].0);
+        assert_eq!(menu.values[1], ITEMS[1].values[0].0);
+        menu.change(1, -1);
+        assert_eq!(menu.values[1], ITEMS[1].values[n - 1].0);
     }
 
     #[test]
